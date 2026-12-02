@@ -1,7 +1,7 @@
 # Plan de respaldos y recuperación ante desastres
 
 Proyecto: **Alerta Ciudadana Pisco**
-Versión: 1.3 — 2026-12-01 (respaldo nativo sin Docker con usuario de solo lectura)
+Versión: 1.4 — 2026-12-01 (sin Docker; monitoreo local con Prometheus retirado)
 Alcance: base de datos (Supabase/PostgreSQL), Edge Functions, panel web,
 aplicación móvil, secretos y monitoreo.
 
@@ -21,7 +21,7 @@ aplicación móvil, secretos y monitoreo.
 | Base de datos pequeña: **78,6 MB** (15,7 % del límite de 500 MB); 70 reportes, 1 894 puntos GPS | Un respaldo completo es rápido (segundos) y ocupa pocos MB comprimido: se puede respaldar con frecuencia sin coste. |
 | Código de Edge Functions, migraciones, panel web y app en **GitHub** con PR y CI | El código ya tiene RPO ≈ 0: se recupera desde Git. |
 | La app tiene **la URL y la anon key del proyecto escritas en el código** (Dart y Kotlin) | Si hubiera que mover la base a **otro** proyecto de Supabase, haría falta publicar un **APK nuevo**: es el punto que más alarga el RTO de un desastre total. |
-| Monitoreo (Prometheus + Alertmanager → Discord) corre en el **PC de un integrante** | Si el PC o Docker están apagados no hay alertas. El 2026-11-25 la pausa no se notificó por esto. |
+| El monitoreo con Prometheus corría en el **PC de un integrante** (retirado el 2026-12-01 junto con Docker) | Con el PC apagado no había alertas: el 2026-11-25 la pausa no se notificó. Hoy solo avisan a Discord los fallos de respaldo y de restauración en la DR. |
 
 ---
 
@@ -49,7 +49,6 @@ app) es prioritaria.
 | **Panel web** (Cloudflare Pages) | Alta | 0 (Git) | **30 min** | Reversión a un despliegue anterior en Cloudflare o nuevo despliegue desde `main`. |
 | **Secretos** (`JWT_SECRET_KEY`, Green API, `RENIEC_CACHE_KEY`) | Crítica | 0 | **30 min** | Copia en un gestor de contraseñas del equipo (nunca en Git). |
 | **App móvil** (APK) | Alta | 0 (Git) | **4 h** (APK nuevo) | Compilar desde `main`; publicar APK. Solo hace falta si cambia la URL del proyecto. |
-| **Monitoreo** | Media | 0 (Git) | **1 h** | `docker compose up -d` en `monitoreo/` con los secretos. |
 | **Desastre total** (pérdida del proyecto de Supabase) | — | **7 días** | **6 h** | Nuevo proyecto + restaurar respaldo + secretos + funciones + APK nuevo (sección 6, escenario E). |
 
 **Por qué RPO de 7 días:** el plan gratuito no tiene PITR ni respaldos
@@ -67,7 +66,7 @@ gratuito) o, en producción real, usar el plan Pro con PITR (RPO de minutos).
 | Esquema `public` (tablas, funciones, triggers, RLS, permisos) | `supabase db dump --schema public` | Producción; también versionado en `supabase/migrations/` |
 | Datos de `public` | `supabase db dump --data-only --schema public` | Producción |
 | Roles de la base | `supabase db dump --role-only` | Producción |
-| Código (funciones, panel, app, monitoreo, migraciones) | Ya está en GitHub (3 repositorios) | GitHub |
+| Código (funciones, panel, app, migraciones) | Ya está en GitHub (3 repositorios) | GitHub |
 | Configuración de funciones (`verify_jwt`) | `supabase/config.toml` en Git | GitHub |
 | Nombres de los secretos | `supabase secrets list` (solo nombres) en este documento | Supabase |
 | Valores de los secretos | Gestor de contraseñas del equipo | Fuera de Git |
@@ -132,13 +131,13 @@ Síntoma: API y base no responden; el dashboard muestra el proyecto "Paused".
 3. Verificar: consulta a `tipo_incidencia` responde 200; `login-staff` responde;
    el panel carga alertas.
 4. Prevención: actividad periódica (el respaldo semanal genera actividad, pero
-   queda justo en el límite de ~7 días: conviene un ping diario) y alerta
-   `SupabaseSinMetricas` en Discord.
+   queda justo en el límite de ~7 días: conviene un ping diario) y un monitor
+   externo de disponibilidad (mejora pendiente, sección 10).
 
 ### B. Borrado o corrupción de datos (error humano, script, prueba de carga)
 1. Identificar qué tablas y desde cuándo están afectadas.
-2. Restaurar el último respaldo **sano** en el entorno local
-   (`supabase start` + restauración) y comprobarlo.
+2. Restaurar el último respaldo **sano** en el proyecto **DR** (flujo
+   `restaurar-dr.yml` a mano) y comprobarlo ahí, sin tocar producción.
 3. Recuperar solo lo necesario (filas o tablas) hacia producción con un script
    revisado en PR, en una transacción.
 4. RPO real = hora del incidente − hora del respaldo usado.
@@ -146,7 +145,7 @@ Síntoma: API y base no responden; el dashboard muestra el proyecto "Paused".
 ### C. Fallo de una Edge Function tras un despliegue
 1. `git revert` del cambio en una rama `hotfix/...` → PR → redeploy de la
    función, o redeploy del último `main` estable.
-2. Verificar con las sondas del monitoreo (`EdgeFunctionCaida`).
+2. Verificar que la función responde (prueba manual o monitor externo).
 
 ### D. Fallo del panel web
 1. Cloudflare Pages → **rollback** al despliegue anterior, o nuevo despliegue
@@ -211,8 +210,10 @@ Discord. Ya **no** se usa ningún token de la cuenta de Supabase.
 ## 9. Prueba de restauración (Paso 3) — ejecutada
 
 **Ambiente de prueba / segunda instancia:** Supabase completo en Docker
-(entorno local del repositorio), con el esquema `public` vaciado para simular
-un proyecto nuevo (preparación fuera del tiempo medido).
+(entorno local del repositorio, **retirado el 2026-12-01**; desde entonces la
+prueba de restauración se hace cada semana en el proyecto DR, sección 9.1),
+con el esquema `public` vaciado para simular un proyecto nuevo (preparación
+fuera del tiempo medido).
 
 **Procedimiento:** descargar el artefacto del run 45743269580 → descifrar y
 verificar SHA-256 → restaurar roles, esquema y datos → contar filas.
@@ -289,7 +290,7 @@ horas de alta carga. No afecta al RPO semanal.
 | Plan Pro de Supabase | Sin pausas por inactividad; respaldos diarios gestionados (7 días). |
 | Complemento PITR | RPO de minutos. |
 | Ping diario al proyecto principal y a la DR (evitar pausas de ~7 días del plan gratuito) | Ambos proyectos siempre activos. |
-| Monitoreo en un servidor siempre encendido (p. ej. Oracle Cloud) | Alertas aunque los PC del equipo estén apagados. |
+| Monitoreo externo sin servidor propio (p. ej. Grafana Cloud o UptimeRobot) | Alertas de caída del panel y de las funciones aunque los PC del equipo estén apagados. |
 | URL del proyecto configurable en la app (no fija en el código) | Bajar el RTO del escenario E: no haría falta un APK nuevo. |
 | Pruebas de restauración mensuales | Confirmar que los respaldos sirven y que el RTO se cumple. |
 
