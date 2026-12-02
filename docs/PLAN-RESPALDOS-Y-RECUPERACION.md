@@ -1,7 +1,7 @@
 # Plan de respaldos y recuperación ante desastres
 
 Proyecto: **Alerta Ciudadana Pisco**
-Versión: 1.1 — 2026-11-25 (pasos 2 y 3 ejecutados)
+Versión: 1.2 — 2026-12-01 (pasos 2 y 3 ejecutados; segunda instancia en la nube)
 Alcance: base de datos (Supabase/PostgreSQL), Edge Functions, panel web,
 aplicación móvil, secretos y monitoreo.
 
@@ -233,6 +233,41 @@ producción al momento de la prueba): `reporte` 70 · `ubicacion` 1 894 ·
   encontrado"; con un DNI **restaurado** responde "Contraseña incorrecta"
   (encuentra a la persona en los datos restaurados).
 
+### 9.1 Segunda instancia en la nube (DR) — 2026-12-01
+
+Proyecto de Supabase independiente **`Alerta Ciudadana DR`** (`pthkhkvknjggkxznmzlt`)
+en **otra región**: **East US (North Virginia, `us-east-1`)**, frente a
+producción en São Paulo (`sa-east-1`). Redundancia geográfica: si cae la región
+principal, la DR sigue disponible.
+
+| Pieza | Detalle |
+|---|---|
+| Sincronización | Flujo `restaurar-dr.yml` (repositorio privado de respaldos): **tras cada respaldo semanal exitoso** restaura automáticamente el último respaldo en la DR. También se puede lanzar a mano. Protección: nunca puede apuntar a producción. |
+| Conexión | Pooler IPv4 `aws-2-us-east-1.pooler.supabase.com`; contraseña como secreto `DR_DB_PASSWORD`. |
+| Edge Functions | Las 5 funciones desplegadas (`verify_jwt` igual que producción) con **secretos propios** (`JWT_SECRET_KEY` y `RENIEC_CACHE_KEY` distintos); Green API vacío: la DR no envía WhatsApp reales. |
+| Prueba semanal | Cada restauración automática es, además, una **prueba de que el respaldo sirve**. |
+
+**Evidencia** — [run 46793163668](https://github.com/RyujiItsuka/Alerta-Ciudadana-Respaldos/actions/runs/46793163668),
+con el respaldo automático del domingo 29/11
+([run 46270273125](https://github.com/RyujiItsuka/Alerta-Ciudadana-Respaldos/actions/runs/46270273125)):
+
+| Medida | Resultado |
+|---|---|
+| Tiempo de restauración en la nube (descifrado + roles + esquema + datos) | **15 s** (RTO de la base: 1 h ✅) |
+| Filas | Idénticas al respaldo: `reporte` 70 · `ubicacion` 1 894 · `persona` 3 · `sesion_usuario` 67 748 · resto igual |
+| API REST de la DR | Devuelve los 70 reportes y los 7 tipos; `persona` cerrada a `anon` |
+| Edge Functions de la DR | `security` encuentra a las personas restauradas ("Contraseña incorrecta" frente a "DNI no encontrado"); `reportes` exige sesión; las 4 funciones responden a `OPTIONS` |
+| Seguridad restaurada | `anon` no ejecuta `crear_operador_seguro`/`login_personal`; RLS en todas las tablas; 5 triggers; advisors sin avisos |
+
+**Para usar la DR en un desastre real** (escenario E): cargar los secretos de
+Green API en la DR, apuntar el panel (variables de Cloudflare) y compilar un
+APK con la URL y la anon key de la DR. Los usuarios deberán iniciar sesión de
+nuevo (secreto JWT distinto).
+
+**Nota:** GitHub ejecutó el respaldo programado del 29/11 a las 13:58 UTC en
+lugar de las 05:00 UTC: las tareas programadas de GitHub pueden retrasarse en
+horas de alta carga. No afecta al RPO semanal.
+
 **Observaciones:**
 - El RTO medido cubre solo la base de datos. En un desastre real se suman
   crear el proyecto, cargar secretos, desplegar funciones y, si cambia la URL,
@@ -249,6 +284,7 @@ producción al momento de la prueba): `reporte` 70 · `ubicacion` 1 894 ·
 | **1. Canal de respaldo en la app** (prioritaria): si el envío a Supabase falla, ofrecer llamada directa a la Central y abrir WhatsApp/SMS del propio teléfono con la ubicación ya escrita | La emergencia llega aunque Supabase esté caído. |
 | Plan Pro de Supabase | Sin pausas por inactividad; respaldos diarios gestionados (7 días). |
 | Complemento PITR | RPO de minutos. |
+| Ping diario al proyecto principal y a la DR (evitar pausas de ~7 días del plan gratuito) | Ambos proyectos siempre activos. |
 | Monitoreo en un servidor siempre encendido (p. ej. Oracle Cloud) | Alertas aunque los PC del equipo estén apagados. |
 | URL del proyecto configurable en la app (no fija en el código) | Bajar el RTO del escenario E: no haría falta un APK nuevo. |
 | Pruebas de restauración mensuales | Confirmar que los respaldos sirven y que el RTO se cumple. |
