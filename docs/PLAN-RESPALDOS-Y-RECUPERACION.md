@@ -1,7 +1,7 @@
 # Plan de respaldos y recuperación ante desastres
 
 Proyecto: **Alerta Ciudadana Pisco**
-Versión: 1.2 — 2026-12-01 (pasos 2 y 3 ejecutados; segunda instancia en la nube)
+Versión: 1.3 — 2026-12-01 (respaldo nativo sin Docker con usuario de solo lectura)
 Alcance: base de datos (Supabase/PostgreSQL), Edge Functions, panel web,
 aplicación móvil, secretos y monitoreo.
 
@@ -190,12 +190,15 @@ Repositorio **privado** `RyujiItsuka/Alerta-Ciudadana-Respaldos`.
 | Pieza | Archivo | Qué hace |
 |---|---|---|
 | Cron | `.github/workflows/respaldo-semanal.yml` | `cron: "0 5 * * 0"` → cada domingo 00:00 hora de Lima; también ejecución manual. Calcula la retención, guarda el artefacto y avisa a Discord si falla. |
-| Script | `scripts/respaldo-bd.sh` | `supabase db dump` de roles, esquema y datos (con reintentos), controles de contenido, SHA-256, compresión y **cifrado GPG AES-256**, manifiesto. |
+| Script | `scripts/respaldo-bd.sh` | **`pg_dump` 17 nativo** (sin Docker ni CLI de Supabase) del esquema y los datos de `public`, con reintentos, controles de contenido, publicación de Realtime, SHA-256, compresión y **cifrado GPG AES-256**, manifiesto. |
 | Restauración | `scripts/restaurar-bd.sh` | Descifra, verifica, restaura y mide cada etapa. |
 
-Secretos (GitHub): token de Supabase limitado al proyecto (Project Settings y
-Connection Pooling: lectura; Database: escritura, necesaria porque la CLI crea
-un usuario temporal para volcar), frase de cifrado y webhook de Discord.
+**Conexión de mínimo privilegio:** el respaldo se conecta con el usuario
+`respaldo_lector` (migración `20261201000000_rol_respaldo_lector.sql`), que
+**solo puede leer** `public` (11/11 tablas en lectura, 0 en escritura;
+sesiones de solo lectura). Secretos en GitHub: `PROD_DB_PASSWORD` (de
+`respaldo_lector`), `DR_DB_PASSWORD`, la frase de cifrado y el webhook de
+Discord. Ya **no** se usa ningún token de la cuenta de Supabase.
 
 **Evidencia (2026-11-25):**
 
@@ -203,6 +206,7 @@ un usuario temporal para volcar), frase de cifrado y webhook de Discord.
 |---|---|
 | [Run 45742614499](https://github.com/RyujiItsuka/Alerta-Ciudadana-Respaldos/actions/runs/45742614499) | ❌ Falló (token sin `database_write`). **El aviso de fallo llegó a Discord**, validando la alerta. |
 | [Run 45743269580](https://github.com/RyujiItsuka/Alerta-Ciudadana-Respaldos/actions/runs/45743269580) | ✅ Respaldo de 2,2 MB cifrado, 100 s, artefacto con caducidad automática a 35 días. Descifrado y SHA-256 verificados. |
+| [Run 46796415937](https://github.com/RyujiItsuka/Alerta-Ciudadana-Respaldos/actions/runs/46796415937) (2026-12-01) | ✅ Método nativo sin Docker: **37 s**, 2,2 MB; seguido automáticamente por la restauración en la DR ([run 46796571768](https://github.com/RyujiItsuka/Alerta-Ciudadana-Respaldos/actions/runs/46796571768), **22 s**, filas idénticas). |
 
 ## 9. Prueba de restauración (Paso 3) — ejecutada
 
