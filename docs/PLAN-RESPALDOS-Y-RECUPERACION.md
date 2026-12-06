@@ -21,7 +21,7 @@ aplicación móvil, secretos y monitoreo.
 | Base de datos pequeña: **78,6 MB** (15,7 % del límite de 500 MB); 70 reportes, 1 894 puntos GPS | Un respaldo completo es rápido (segundos) y ocupa pocos MB comprimido: se puede respaldar con frecuencia sin coste. |
 | Código de Edge Functions, migraciones, panel web y app en **GitHub** con PR y CI | El código ya tiene RPO ≈ 0: se recupera desde Git. |
 | La app tiene **la URL y la anon key del proyecto escritas en el código** (Dart y Kotlin) | Si hubiera que mover la base a **otro** proyecto de Supabase, haría falta publicar un **APK nuevo**: es el punto que más alarga el RTO de un desastre total. |
-| El monitoreo con Prometheus corría en el **PC de un integrante** (retirado el 2026-12-01 junto con Docker) | Con el PC apagado no había alertas: el 2026-11-25 la pausa no se notificó. Hoy solo avisan a Discord los fallos de respaldo y de restauración en la DR. |
+| El monitoreo con Prometheus corría en el **PC de un integrante** (retirado el 2026-12-01 junto con Docker) | Con el PC apagado no había alertas: el 2026-11-25 la pausa no se notificó. **Desde el 2026-12-05 el monitoreo está en Grafana Cloud** (comprobaciones sintéticas 24/7 y métricas de Supabase) con alertas a **Slack** (#alertas-tecnicas). |
 
 ---
 
@@ -44,7 +44,7 @@ app) es prioritaria.
 | Componente | Criticidad | RPO | RTO | Cómo se cumple |
 |---|---|---|---|---|
 | **Base de datos** (reportes, ubicaciones, personas, sesiones) | Crítica | **7 días** | **1 h** | Respaldo lógico automático semanal (sección 8); restauración probada en **7,7 s** (sección 9). |
-| **Proyecto pausado** (plan gratuito) | Crítica | 0 (no se pierden datos) | **30 min** | Reactivar desde el dashboard; alerta en Discord + actividad periódica para evitar la pausa. |
+| **Proyecto pausado** (plan gratuito) | Crítica | 0 (no se pierden datos) | **30 min** | Reactivar desde el dashboard; alerta en Slack (Grafana Cloud) + actividad periódica para evitar la pausa. |
 | **Edge Functions** (`security`, `alerts`, `reportes`, `whatsapp`, `reniec`) | Crítica | 0 (Git) | **30 min** | `supabase functions deploy` desde `main`. |
 | **Panel web** (Cloudflare Pages) | Alta | 0 (Git) | **30 min** | Reversión a un despliegue anterior en Cloudflare o nuevo despliegue desde `main`. |
 | **Secretos** (`JWT_SECRET_KEY`, Green API, `RENIEC_CACHE_KEY`) | Crítica | 0 | **30 min** | Copia en un gestor de contraseñas del equipo (nunca en Git). |
@@ -95,7 +95,7 @@ proyecto no usa para sus datos.
    equipo; queda como mejora.
 3. **Verificación** en cada ejecución: el script comprueba que existan las
    tablas principales y los datos de `reporte`, genera sumas SHA-256 y un
-   manifiesto; si falla, avisa por Discord.
+   manifiesto; si falla, avisa por Slack.
 4. **Acceso restringido** al responsable de respaldos y al responsable técnico.
 
 Cada respaldo ocupa **2,2 MB cifrado** (21,7 MB sin comprimir): con la
@@ -188,7 +188,7 @@ Repositorio **privado** `RyujiItsuka/Alerta-Ciudadana-Respaldos`.
 
 | Pieza | Archivo | Qué hace |
 |---|---|---|
-| Cron | `.github/workflows/respaldo-semanal.yml` | `cron: "0 5 * * 0"` → cada domingo 00:00 hora de Lima; también ejecución manual. Calcula la retención, guarda el artefacto y avisa a Discord si falla. |
+| Cron | `.github/workflows/respaldo-semanal.yml` | `cron: "0 5 * * 0"` → cada domingo 00:00 hora de Lima; también ejecución manual. Calcula la retención, guarda el artefacto y avisa a Slack si falla. |
 | Script | `scripts/respaldo-bd.sh` | **`pg_dump` 17 nativo** (sin Docker ni CLI de Supabase) del esquema y los datos de `public`, con reintentos, controles de contenido, publicación de Realtime, SHA-256, compresión y **cifrado GPG AES-256**, manifiesto. |
 | Restauración | `scripts/restaurar-bd.sh` | Descifra, verifica, restaura y mide cada etapa. |
 
@@ -197,7 +197,7 @@ Repositorio **privado** `RyujiItsuka/Alerta-Ciudadana-Respaldos`.
 **solo puede leer** `public` (11/11 tablas en lectura, 0 en escritura;
 sesiones de solo lectura). Secretos en GitHub: `PROD_DB_PASSWORD` (de
 `respaldo_lector`), `DR_DB_PASSWORD`, la frase de cifrado y el webhook de
-Discord. Ya **no** se usa ningún token de la cuenta de Supabase.
+Slack (`SLACK_WEBHOOK_URL`; antes Discord, retirado el 2026-12-05). Ya **no** se usa ningún token de la cuenta de Supabase.
 
 **Evidencia (2026-11-25):**
 
@@ -290,7 +290,7 @@ horas de alta carga. No afecta al RPO semanal.
 | Plan Pro de Supabase | Sin pausas por inactividad; respaldos diarios gestionados (7 días). |
 | Complemento PITR | RPO de minutos. |
 | Ping diario al proyecto principal y a la DR (evitar pausas de ~7 días del plan gratuito) | Ambos proyectos siempre activos. |
-| Monitoreo externo sin servidor propio (p. ej. Grafana Cloud o UptimeRobot) | Alertas de caída del panel y de las funciones aunque los PC del equipo estén apagados. |
+| ~~Monitoreo externo sin servidor propio~~ **Hecho (2026-12-05):** Grafana Cloud con 7 comprobaciones sintéticas, métricas de Supabase y 11 reglas de alerta a Slack | Alertas aunque los PC del equipo estén apagados. Pendiente: incidencia automática en Jira para las críticas. |
 | URL del proyecto configurable en la app (no fija en el código) | Bajar el RTO del escenario E: no haría falta un APK nuevo. |
 | Pruebas de restauración mensuales | Confirmar que los respaldos sirven y que el RTO se cumple. |
 
